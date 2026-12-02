@@ -1,7 +1,7 @@
 {
   "name": "opencode-persistent-memory",
-  "version": "1.0.10",
-  "description": "OpenCode 跨会话记忆插件 — 本地优先、零配置的持久化 AI 记忆系统",
+  "version": "1.0.11",
+  "description": "OpenCode 跨会话记忆插件，支持本地持久化、记忆审批和关键词检索",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -20,7 +20,6 @@
     "opencode-plugin",
     "memory",
     "rag",
-    "embeddings",
     "vector-database",
     "local-first",
     "ai-memory"
@@ -38,10 +37,7 @@
     "@opencode-ai/plugin": "^1.14.0"
   },
   "dependencies": {
-    "@xenova/transformers": "^2.17.0",
-    "ruvector": "^0.2.0",
-    "tsx": "^4.21.0",
-    "vectorvault": "^2.3.0"
+    "ruvector": "^0.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

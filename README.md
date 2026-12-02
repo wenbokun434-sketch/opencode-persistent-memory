@@ -6,12 +6,13 @@
 **OpenCode 跨会话记忆插件** — 让 AI 记住你的编码偏好、架构决策和项目习惯，跨会话持久保留。
 
 - 📦 **零数据库依赖** — 无需 Docker、无需外部数据库，JSON 文件落地
-- 🧠 **Dual-LLM 沙箱** — 记忆提取使用独立的无工具权限 LLM 调用，物理隔绝 Prompt Injection
+- 🧠 **记忆提取与审批** — 独立模型请求提取候选记忆，用户审批后才会注入
 - 📐 **时间衰减算法** — 30 天半衰期，自动遗忘陈旧偏好
-- 🔄 **双轨存储降级** — ruvector（高性能）→ vectorvault（纯 TypeScript 磁盘持久化），自动切换
+- 🔄 **双轨存储** — 优先使用 ruvector，初始化失败时使用 JSON 文件
+- 🔎 **本地关键词搜索** — 搜索已激活的项目记忆和全局记忆，提取时跳过内容相同的候选
 - 🔧 **可配置 LLM 提供商** — 支持 anthropic / openai / deepseek，自动检测可用凭证
 
-> **注意**：记忆提取需要有效的 LLM API Key。语义搜索和相似记忆去重当前因 OpenCode 沙箱限制不可用（详见下方 [已知限制](#已知限制)）。
+> 记忆提取需要有效的 LLM API Key。已有记忆的搜索、审批和遗忘均在本地完成。
 
 ---
 
@@ -19,7 +20,7 @@
 
 | 依赖 | 最低版本 | 备注 |
 |------|---------|------|
-| OpenCode | ≥ 1.14 | `opencode --version` 检查 |
+| OpenCode | 1.14.x 至 1.x | 使用 OpenCode V1 插件 API。运行 `opencode --version` 检查 |
 | LLM API Key | — | Anthropic / OpenAI / DeepSeek 任选其一 |
 | Node.js | ≥ 18 | OpenCode 内置，无需单独安装 |
 
@@ -172,16 +173,13 @@ Remove-Item -Recurse -Force ".\opencode" -ErrorAction SilentlyContinue
 opencode --print-logs
 ```
 
-正常输出应包含以下行（顺序可能不同）：
+成功加载源码构建的插件时，可以看到：
 
 ```
-[PersistentMemory] ruvector 不可用: ...，降级至 vectorvault
-[VectorvaultStore] 降级存储初始化完成（纯 TypeScript + 磁盘持久化模式）
-[EmbeddingDaemon] 嵌入引擎已禁用 — 语义搜索和去重暂不可用
-[PersistentMemory] 插件初始化完成 — 项目: proj_xxxxx，LLM 提供商: deepseek
+[PersistentMemory] 插件初始化完成
 ```
 
-如果看到的是 `[EmbeddingDaemon] 嵌入引擎启动失败: sharp...`，说明安装的是过期版本。按上方"坑 2"的步骤清除缓存重装。
+使用 JSON 存储时，还会看到 `[VectorvaultStore] JSON 存储已就绪`。本地验证源码时，可将项目配置中的插件包名换成构建产物 `dist/index.js` 的绝对 `file://` URL。
 
 ---
 
@@ -193,7 +191,7 @@ opencode --print-logs
 2. 插件在后台自动提取编码偏好 → 存入 PENDING 状态
 3. 输入 **"看看你都记住了什么"** 查看待审批记忆
 4. 输入 **"审批并保存全部记忆"** 激活记忆
-5. 下次新会话启动时，这些记忆会自动注入
+5. 后续模型请求自动附带当前项目和全局已审批记忆
 
 ### 自然语言工具
 
@@ -205,84 +203,66 @@ opencode --print-logs
 | "审批并保存全部记忆" | `memory_approve` | PENDING → ACTIVE |
 | "审批记忆 abcdef12" | `memory_approve` | 审批指定的某一条 |
 | "删除记忆 abcdef12" | `memory_forget` | 标记为 INVALID |
-| "搜索关于 React 的记忆" | `memory_search` | ⚠️ 当前不可用 |
+| "搜索关于 React 的记忆" | `memory_search` | 按关键词查找当前项目和全局已激活记忆 |
 
 ### 自动化功能
 
 | 功能 | 触发条件 | 效果 |
 |------|---------|------|
-| 记忆提取 | 执行 `bash` / `edit` / `write` 后 | 分析对话，提取编码偏好 → PENDING |
-| 上下文注入 | 创建新会话时 | 静默注入当前项目的 ACTIVE 记忆 |
-| 时间衰减 | 每次工具执行后 | 30 天未使用的记忆减半；PENDING 超 90 天自动失效 |
+| 记忆提取 | 执行 `bash` / `edit` / `write` 后 | 分析工具参数和输出摘要，重复内容跳过，新增记忆进入 PENDING |
+| 上下文注入 | 准备会话模型请求时 | 附带当前项目和全局的有效 ACTIVE 记忆，最多 15 条 |
+| 时间衰减 | 执行上述工具后 | ACTIVE 权重每 30 天减半，低于 0.65 时失效。PENDING 超过 90 天失效 |
 
 ### 存储位置
 
-记忆数据存储在：
+默认存储路径是 `~/.config/opencode/memory_store`。ruvector 将这个路径作为库文件使用。降级为 JSON 时，这个路径是目录，记忆文件为：
 
 ```
 ~/.config/opencode/memory_store/vectorvault_memories.json
 ```
 
-（Windows 上为 `C:\Users\<用户名>\.config\opencode\memory_store\`）
+可用 `OPENCODE_MEMORY_STORE_PATH` 指定其他路径。JSON 模式的写入在同一 OpenCode 进程内排队，使用临时文件替换旧文件。
 
 ---
 
 ## 已知限制
 
-### 嵌入引擎已禁用
-
-OpenCode 的插件沙箱**不支持**以下两种方式运行 CPU 密集型推理：
-
-| 方式 | 失败原因 |
-|------|---------|
-| `spawn` 子进程 | OpenCode 进程管理器劫持 `spawn` 调用，把 `worker.js` 当 `cwd` → `Failed to change directory` 死循环 |
-| 进程内 `import @xenova/transformers` | OpenCode 的 Node.js 环境缺少原生模块 `sharp` → `sharp-win32-x64.node not found` 错误 |
-
-**受影响功能**：
-
-| 功能 | 状态 |
-|------|------|
-| `memory_search` 语义搜索 | ❌ 返回"嵌入引擎未就绪" |
-| 相似记忆自动去重 | ❌ 静默跳过，新记忆均视为全新 |
-| 记忆提取 | ✅ 正常（使用 LLM API，不依赖嵌入） |
-| `memory_digest` | ✅ 正常 |
-| `memory_approve` | ✅ 正常 |
-| `memory_forget` | ✅ 正常 |
-| 会话上下文注入 | ✅ 正常 |
-| 数据持久化 | ✅ 正常 |
+- 搜索采用大小写无关的关键词匹配，支持中文和英文文本。以空格分隔的关键词需要全部命中。
+- 自动去重比较同一作用域内的实体、关系和内容。同义改写和变化后的偏好会分别进入待审批列表。
+- JSON 模式的写入保护覆盖单个 OpenCode 进程。多个独立进程共享同一个 JSON 存储路径时仍可能覆盖对方的修改。
 
 ---
 
 ## 工作原理
 
 ```
-用户对话 → tool.execute.after 触发 → sandboxFetch(LLM API) 提取记忆
+工具参数与输出摘要 → tool.execute.after 触发 → sandboxFetch(LLM API) 提取记忆
          ↓
-     存储到 vectorvault（ruvector 不可用时自动降级）
+     存储到 ruvector 或 JSON
          ↓
     PENDING 记忆 → 用户审批 → ACTIVE 记忆
          ↓
-     新会话创建(event钩子) → 检索 ACTIVE → 静默注入系统提示
+     组装会话模型请求 → 读取有效 ACTIVE 记忆 → 附带到系统提示
 ```
 
 ### 技术栈
 
 | 层级 | 技术 | 说明 |
 |------|------|------|
-| 嵌入模型 | 已禁用 | OpenCode 沙箱不支持 ONNX WASM |
+| 检索 | 本地文本匹配 | 无需下载嵌入模型 |
 | 主存储 | ruvector | 高性能 Rust 向量数据库（如不可用则降级） |
-| 降级存储 | vectorvault | 100% TypeScript，JSON 文件持久化 |
-| 安全沙箱 | Dual-LLM REST 调用 | 绕过 SDK，Payload 无 tools 字段 |
-| 时间衰减 | W = cos_sim × e^(-0.0231×Δt) | 30 天半衰期 |
+| 降级存储 | JSON | TypeScript 实现，兼容已有 JSON 记忆文件 |
+| 提取 | 独立 REST 调用 | 请求无 `tools` 字段 |
+| 时间衰减 | W = e^(-0.0231×Δt) | 30 天半衰期 |
 
 ---
 
 ## 安全性
 
 - **记忆数据本地存储** — 存储在 `~/.config/opencode/memory_store/`
-- **Dual-LLM 物理沙箱** — 记忆提取的 API 请求不包含 `tools` 字段，无法执行破坏性操作
-- **项目隔离** — 记忆强制绑定项目 `proj_xxxxx` ID，不同项目互不污染
-- **凭证本地读取** — API Key 从 OpenCode 的 `auth.json` 读取，不额外存储、不联网上传
+- **模型调用** — 提取请求会将工具参数和输出摘要发送给所选提供商。已审批记忆可随正常模型请求发出。
+- **记忆范围** — 项目记忆仅在所属项目可见，批准的全局记忆可跨项目使用。会话级条目不进入新提取的持久记忆。
+- **凭证本地读取** — API Key 来自 OpenCode 的 `auth.json`，随模型请求用于鉴权。
 
 ---
 

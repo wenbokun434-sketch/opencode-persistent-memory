@@ -1,10 +1,16 @@
 /**
  * 会话事件钩子
  *
- * session.created: 新会话启动时注入持久记忆上下文
- * tool.execute.after: 工具执行后提取记忆
+ * 生成随模型请求发送的已审批记忆上下文。
  */
-import type { MemoryRecord as MemoryRecordForContext, MemoryScope as MemoryScopeForContext, MemoryEntityType as MemoryEntityTypeForContext } from "../memory/schema.js"
+function contextField(value: unknown): string {
+  return String(value ?? "")
+    .slice(0, 800)
+    .replace(/[\r\n]+/g, " ")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+}
 
 export function buildMemoryContextBlock(
   memories: Array<{
@@ -22,8 +28,10 @@ export function buildMemoryContextBlock(
 
   return sorted
     .map((m) => {
-      const tags = [m.entityType, m.scope].filter(Boolean).join(", ")
-      return `- [${tags}] ${m.entity} → ${m.relation} → ${m.value} (置信度: ${m.confidence.toFixed(2)})`
+      const tags = [m.entityType, m.scope].filter(Boolean).map(contextField).join(", ")
+      const fields = [m.entity, m.relation, m.value].map(contextField).join(" → ")
+      const confidence = Number.isFinite(m.confidence) ? m.confidence : 0.5
+      return `- [${tags}] ${fields} (置信度: ${confidence.toFixed(2)})`
     })
     .join("\n")
 }

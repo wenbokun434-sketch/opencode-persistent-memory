@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { rmSync, existsSync } from "node:fs"
+import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises"
 import { VectorvaultStore } from "../storage/vectorvault-store.js"
 import type { MemoryRecord } from "../memory/schema.js"
 
@@ -162,6 +163,36 @@ describe("VectorvaultStore", () => {
   })
 
   describe("磁盘持久化", () => {
+    it("并发插入后重新打开能完整恢复", async () => {
+      const records = Array.from({ length: 16 }, () => makeRecord({ vector: [] }))
+      await Promise.all(records.map((record) => store.insert(record)))
+      const reopened = new VectorvaultStore()
+      await reopened.initialize({ storePath })
+      const pending = await reopened.listByStatus("PENDING")
+      expect(pending.map((record) => record.id)).toEqual(records.map((record) => record.id))
+      await reopened.close()
+    })
+
+    it("保存失败不提交变更，后续写入可继续", async () => {
+      const file = join(storePath, "vectorvault_memories.json")
+      await mkdir(file, { recursive: true })
+      await expect(store.insert(makeRecord())).rejects.toThrow()
+      expect(await store.listByStatus("PENDING")).toEqual([])
+      await rmdir(file)
+      await store.insert(makeRecord())
+      expect(await store.listByStatus("PENDING")).toHaveLength(1)
+    })
+
+    it("损坏的旧文件会保留原样", async () => {
+      await mkdir(storePath, { recursive: true })
+      const path = join(storePath, "vectorvault_memories.json")
+      await writeFile(path, "[broken")
+      const reopened = new VectorvaultStore()
+      await expect(reopened.initialize({ storePath })).rejects.toThrow()
+      await expect(reopened.insert(makeRecord())).rejects.toThrow("存储未初始化")
+      expect(await readFile(path, "utf-8")).toBe("[broken")
+    })
+
     it("insert 后持久化文件存在", async () => {
       await store.insert(makeRecord())
       expect(existsSync(join(storePath, "vectorvault_memories.json"))).toBe(true)

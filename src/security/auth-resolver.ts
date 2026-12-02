@@ -20,7 +20,6 @@ export interface AuthFileEntry {
 }
 
 export class AuthResolver {
-  private cache: Map<string, AuthCredentials> = new Map()
   private available = true
 
   getAvailable(): boolean {
@@ -51,7 +50,7 @@ export class AuthResolver {
 
   loadCredentials(): AuthCredentials[] {
     const paths = this.resolveAuthPaths()
-    const credentials: AuthCredentials[] = []
+    const credentials = new Map<string, AuthCredentials>()
 
     for (const filePath of paths) {
       if (!existsSync(filePath)) continue
@@ -61,7 +60,8 @@ export class AuthResolver {
 
         if (Array.isArray(data)) {
           // 数组格式: [{ id: "deepseek", key: "sk-..." }]
-          for (const entry of data as AuthFileEntry[]) {
+          for (const entry of data as Array<AuthFileEntry | null>) {
+            if (!entry) continue
             this.tryAddCredential(entry.id, entry.key ?? entry.apiKey, entry.baseUrl, credentials)
           }
         } else if (typeof data === "object" && data !== null) {
@@ -69,9 +69,7 @@ export class AuthResolver {
           for (const [providerId, config] of Object.entries(data as Record<string, unknown>)) {
             if (typeof config !== "object" || config === null) continue
             const cfg = config as Record<string, unknown>
-            const apiKey = (cfg.key ?? cfg.apiKey) as string | undefined
-            const baseUrl = cfg.baseUrl as string | undefined
-            this.tryAddCredential(providerId, apiKey, baseUrl, credentials)
+            this.tryAddCredential(providerId, cfg.key ?? cfg.apiKey, cfg.baseUrl, credentials)
           }
         }
       } catch (err) {
@@ -82,7 +80,7 @@ export class AuthResolver {
       }
     }
 
-    if (credentials.length === 0) {
+    if (credentials.size === 0) {
       this.available = false
       console.warn(
         "[PersistentMemory] Dual-LLM 沙箱凭证失效，记忆提取将跳过云端点。请检查 auth.json。",
@@ -91,28 +89,24 @@ export class AuthResolver {
       this.available = true
     }
 
-    return credentials
+    return [...credentials.values()]
   }
 
   private tryAddCredential(
-    providerId: string,
-    apiKey: string | undefined,
-    baseUrl: string | undefined,
-    credentials: AuthCredentials[],
+    providerId: unknown,
+    apiKey: unknown,
+    baseUrl: unknown,
+    credentials: Map<string, AuthCredentials>,
   ): void {
-    if (!apiKey || !providerId) return
-
-    const cred: AuthCredentials = {
+    if (typeof providerId !== "string" || !providerId.trim()) return
+    if (typeof apiKey !== "string" || !apiKey.trim()) return
+    const key = providerId.toLowerCase()
+    if (credentials.has(key)) return
+    credentials.set(key, {
       providerId,
       apiKey,
-      baseUrl,
-    }
-
-    const cacheKey = `${cred.providerId}:${cred.apiKey.slice(-8)}`
-    if (!this.cache.has(cacheKey)) {
-      this.cache.set(cacheKey, cred)
-      credentials.push(cred)
-    }
+      baseUrl: typeof baseUrl === "string" && baseUrl.trim() ? baseUrl : undefined,
+    })
   }
 
   getApiEndpoint(providerId: string): string {

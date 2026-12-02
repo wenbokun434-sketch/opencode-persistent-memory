@@ -56,10 +56,6 @@ export interface ExtractionOutput {
 
 export const TIME_DECAY_LAMBDA = 0.0231
 
-export const SIMILARITY_AUTO_OVERRIDE = 0.95
-
-export const SIMILARITY_LLM_THRESHOLD = 0.85
-
 export const FORGETTING_WEIGHT_THRESHOLD = 0.65
 
 export function computeWeightedScore(

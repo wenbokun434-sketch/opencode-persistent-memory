@@ -1,192 +1,151 @@
-/**
- * 用户交互 Tool 集合 — 自定义工具的隔离模块
- *
- * 每个 Tool 使用 OpenCode 原生 Zod schema 定义参数，
- * 通过自然语言与 LLM 交互来触发。
- */
 import type { IMemoryStore } from "../storage/interface.js"
-import { embeddingDaemon } from "../embedding/daemon.js"
-import { computeWeightedScore } from "../memory/schema.js"
+import type { MemoryRecord } from "../memory/schema.js"
+import { isExpired } from "../memory/consolidator.js"
 import { hashProjectPath } from "../hooks/session-hooks.js"
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleDateString("zh-CN")
+type ToolContext = { directory: string }
+
+function formatDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString("zh-CN")
 }
 
-async function findFullId(
+function tableCell(value: unknown): string {
+  return String(value ?? "").replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ")
+}
+
+function findMemory(records: MemoryRecord[], input: string): MemoryRecord {
+  const exact = records.find((memory) => memory.id === input)
+  if (exact) return exact
+  const matches = input ? records.filter((memory) => memory.id.endsWith(input)) : []
+  if (matches.length > 1) throw new Error(`ID ${input} 匹配多条记忆，请提供完整 ID。`)
+  if (matches.length === 0) throw new Error(`未找到记忆 ID ${input || "（空）"}。`)
+  return matches[0]
+}
+
+async function listVisible(
   store: IMemoryStore,
-  idSuffix: string,
-  projectId: string,
-): Promise<string> {
-  const pending = await store.listByStatus("PENDING", projectId)
-  const active = await store.listByStatus("ACTIVE", projectId)
-  const all = [...pending, ...active]
-  const match = all.find((m) => m.id?.endsWith(idSuffix))
-  if (!match) throw new Error(`未找到 ID: ${idSuffix}`)
-  return match.id
+  directory: string,
+  status: "PENDING" | "ACTIVE",
+): Promise<MemoryRecord[]> {
+  const now = Date.now()
+  const records = await store.listByStatus(status, hashProjectPath(directory))
+  return records.filter((memory) => !isExpired(memory, now))
 }
 
 export function createMemoryDigestTool(store: IMemoryStore) {
   return {
-    description:
-      "检索并展示最近捕获的待审批隐式记忆事实列表",
-    args: {
-      limit: {
-        type: "number" as const,
-        description: "返回的记忆条数上限，默认 10",
-      },
-    },
-    async execute(
-      args: { limit?: number },
-      context: { directory: string },
-    ) {
-      const limit = args.limit ?? 10
-      const projectId = hashProjectPath(context.directory)
-      const pending = await store.listByStatus("PENDING", projectId)
+    description: "按时间显示最近捕获的待审批记忆",
+    async execute(args: { limit?: number }, { directory }: ToolContext) {
+      const records = await listVisible(store, directory, "PENDING")
+      if (records.length === 0) return "当前没有待审批的记忆。"
 
-      if (pending.length === 0) {
-        return "当前没有待审批的记忆。"
-      }
-
-      const rows = pending.slice(0, limit).map((m, i) => {
-        return `| ${i + 1} | \`${m.id.slice(-8)}\` | ${m.entity}: ${m.value} | ${m.entityType} | ${m.confidence.toFixed(2)} | ${formatDate(m.timestamp)} |`
-      })
-
-      const table = [
-        "| # | ID | 内容 | 类型 | 置信度 | 日期 |",
-        "|---|-----|------|------|--------|------|",
+      const rows = records.sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, args.limit ?? 10)
+        .map((memory) => {
+          const content = tableCell(`${memory.entity}: ${memory.value}`)
+          const shortId = memory.id.slice(-8)
+          const displayId = records.some((other) => other.id !== memory.id && other.id.endsWith(shortId))
+            ? memory.id : shortId
+          return `| \`${displayId}\` | ${content} | ${memory.entityType} | ${Number(memory.confidence).toFixed(2)} | ${formatDate(memory.timestamp)} |`
+        })
+      return [
+        "| ID | 内容 | 类型 | 置信度 | 日期 |",
+        "|---|---|---|---|---|",
         ...rows,
         "",
-        `共 ${pending.length} 条待审批记忆。`,
-        `输入"审批并保存前 N 条记忆"来管理。`,
+        `共 ${records.length} 条待审批记忆。`,
       ].join("\n")
-
-      return table
     },
   }
 }
 
 export function createMemoryApproveTool(store: IMemoryStore) {
   return {
-    description: "批量审批并激活记忆，将 PENDING 转为 ACTIVE",
-    args: {
-      ids: {
-        type: "string" as const,
-        description: "要审批的记忆 ID（逗号分隔），或输入 'all' 审批全部",
-      },
-    },
-    async execute(
-      args: { ids?: string },
-      context: { directory: string },
-    ) {
-      const projectId = hashProjectPath(context.directory)
-
-      if (!args.ids || args.ids === "all") {
-        const pending = await store.listByStatus("PENDING", projectId)
-        for (const m of pending) {
-          await store.update(m.id, {
-            status: "ACTIVE",
-            lastAccessed: Date.now(),
-          })
+    description: "审批并激活待审批记忆。传入逗号分隔的 ID，或用 all 审批全部",
+    async execute(args: { ids?: string }, { directory }: ToolContext) {
+      const pending = await listVisible(store, directory, "PENDING")
+      const approveAll = args.ids === undefined || args.ids.trim().toLowerCase() === "all"
+      const records = new Map<string, MemoryRecord>()
+      const errors: string[] = []
+      if (approveAll) {
+        for (const memory of pending) records.set(memory.id, memory)
+      } else {
+        const enteredIds = (args.ids ?? "").split(",").map((id) => id.trim()).filter(Boolean)
+        if (enteredIds.length === 0) return "请提供要审批的记忆 ID 或 all。"
+        for (const id of new Set(enteredIds)) {
+          try {
+            const memory = findMemory(pending, id)
+            records.set(memory.id, memory)
+          } catch (error) {
+            errors.push((error as Error).message)
+          }
         }
-        return `已审批并激活全部 ${pending.length} 条记忆。`
       }
 
-      const idList = args.ids.split(",").map((s) => s.trim())
       let count = 0
-      for (const idSuffix of idList) {
+      for (const memory of records.values()) {
         try {
-          const fullId = await findFullId(store, idSuffix, projectId)
-          await store.update(fullId, {
-            status: "ACTIVE",
-            lastAccessed: Date.now(),
-          })
+          await store.update(memory.id, { status: "ACTIVE", lastAccessed: Date.now() })
           count++
-        } catch (err) {
-          console.warn(`[PersistentMemory] 审批 ID ${idSuffix} 失败: ${(err as Error).message}`)
+        } catch (error) {
+          console.warn(`[PersistentMemory] 无法审批 ${memory.id}`, error)
+          errors.push(`记忆 ${memory.id} 保存失败。`)
         }
       }
-
-      return `已审批并激活 ${count} 条记忆。`
+      return [`已审批并激活 ${count} 条记忆。`, ...errors].join("\n")
     },
   }
 }
 
 export function createMemoryForgetTool(store: IMemoryStore) {
   return {
-    description: "删除或标记指定记忆为无效",
-    args: {
-      id: {
-        type: "string" as const,
-        description: "要删除的记忆 ID（后 8 位字符）",
-      },
-    },
-    async execute(args: { id: string }, context: { directory: string }) {
+    description: "用完整 ID 或唯一 ID 后缀将指定记忆标记为无效",
+    async execute(args: { id: string }, { directory }: ToolContext) {
+      const projectId = hashProjectPath(directory)
+      const pending = await store.listByStatus("PENDING", projectId)
+      const active = await store.listByStatus("ACTIVE", projectId)
+      let memory: MemoryRecord
       try {
-        const projectId = hashProjectPath(context.directory)
-        const fullId = await findFullId(store, args.id, projectId)
-        await store.markInvalid(fullId)
-        return `已标记记忆 \`${args.id}\` 为无效。`
-      } catch {
-        return `未找到 ID 包含 \`${args.id}\` 的记忆。`
+        memory = findMemory([...pending, ...active], args.id.trim())
+      } catch (error) {
+        return (error as Error).message
       }
+      await store.markInvalid(memory.id)
+      return `已标记记忆 \`${memory.id}\` 为无效。`
     },
   }
 }
 
+function normalizeSearchText(value: unknown): string {
+  return String(value ?? "").normalize("NFKC").toLowerCase()
+}
+
 export function createMemorySearchTool(store: IMemoryStore) {
   return {
-    description: "语义检索记忆库，输入查询返回最相关记忆",
-    args: {
-      query: {
-        type: "string" as const,
-        description: "自然语言搜索查询",
-      },
-      limit: {
-        type: "number" as const,
-        description: "返回结果数上限，默认 5",
-      },
-    },
-    async execute(
-      args: { query: string; limit?: number },
-      context: { directory: string },
-    ) {
-      const limit = args.limit ?? 5
-      const projectId = hashProjectPath(context.directory)
+    description: "按关键词检索当前项目和全局已激活记忆",
+    async execute(args: { query: string; limit?: number }, { directory }: ToolContext) {
+      const query = normalizeSearchText(args.query).trim()
+      if (!query) return "请输入搜索关键词。"
+      const terms = [...new Set(query.split(/\s+/))]
+      const active = await listVisible(store, directory, "ACTIVE")
+      const matches = active.flatMap((memory) => {
+        if (memory.scope === "session") return []
+        const text = normalizeSearchText(
+          [memory.entity, memory.relation, memory.value, memory.entityType].join(" "),
+        )
+        if (!terms.every((term) => text.includes(term))) return []
+        return [{ memory, phraseMatch: Number(text.includes(query)) }]
+      })
+      if (matches.length === 0) return "未找到相关记忆。"
 
-      try {
-        const vectors = await embeddingDaemon.embed([args.query], "query")
-        const queryVector = vectors[0]
-
-        const results = await store.search({
-          vector: queryVector,
-          limit,
-          projectId,
-          status: "ACTIVE",
-        })
-
-        if (results.length === 0) {
-          return "未找到相关记忆。"
-        }
-
-        const rows = results.map((r, i) => {
-          const ws = computeWeightedScore(
-            r.similarity,
-            r.daysSinceAccess,
-          )
-          return `| ${i + 1} | ${r.record.entity}: ${r.record.value} | ${r.similarity.toFixed(2)} | ${ws.toFixed(2)} | ${formatDate(r.record.lastAccessed)} |`
-        })
-
-        const table = [
-          "| # | 记忆 | 相似度 | 衰减权重 | 最后访问 |",
-          "|---|------|--------|----------|----------|",
-          ...rows,
-        ].join("\n")
-
-        return table
-      } catch (err) {
-        return `记忆搜索失败: ${(err as Error).message}`
-      }
+      const rows = matches.sort((a, b) =>
+        b.phraseMatch - a.phraseMatch ||
+        b.memory.confidence - a.memory.confidence ||
+        b.memory.lastAccessed - a.memory.lastAccessed,
+      ).slice(0, args.limit ?? 5).map(({ memory }) =>
+        `| \`${memory.id}\` | ${tableCell(memory.entity)} | ${tableCell(memory.relation)} | ${tableCell(memory.value)} |`,
+      )
+      return ["| ID | 实体 | 关系 | 内容 |", "|---|---|---|---|", ...rows].join("\n")
     },
   }
 }

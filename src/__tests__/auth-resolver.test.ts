@@ -4,6 +4,9 @@
  * 测试鉴权文件路径解析逻辑，不依赖实际文件。
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { AuthResolver } from "../security/auth-resolver.js"
 
 describe("AuthResolver", () => {
@@ -68,10 +71,24 @@ describe("AuthResolver", () => {
 
   describe("loadCredentials", () => {
     it("无 auth.json 时返回空数组并标记不可用", () => {
-      // 使用不存在的路径
+      vi.spyOn(resolver, "resolveAuthPaths").mockReturnValue([])
       const credentials = resolver.loadCredentials()
-      if (credentials.length === 0) {
-        expect(resolver.getAvailable()).toBe(false)
+      expect(credentials).toEqual([])
+      expect(resolver.getAvailable()).toBe(false)
+    })
+
+    it("重新读取当前凭证并识别密钥轮换", async () => {
+      const directory = await mkdtemp(join(tmpdir(), "opencode-auth-"))
+      try {
+        const path = join(directory, "auth.json")
+        vi.spyOn(resolver, "resolveAuthPaths").mockReturnValue([path])
+        await writeFile(path, JSON.stringify([null, { id: "openai", key: "first-test-key" }]))
+        expect(resolver.loadCredentials()[0]?.apiKey).toBe("first-test-key")
+        expect(resolver.loadCredentials()[0]?.apiKey).toBe("first-test-key")
+        await writeFile(path, JSON.stringify({ openai: { key: "second-test-key" } }))
+        expect(resolver.loadCredentials()[0]?.apiKey).toBe("second-test-key")
+      } finally {
+        await rm(directory, { recursive: true, force: true })
       }
     })
   })
