@@ -30,7 +30,7 @@ export interface IMemoryStore {
 
   markInvalid(id: string): Promise<void>
 
-  listByStatus(status: string, projectId?: string): Promise<MemoryRecord[]>
+  listByStatus(status: string | readonly string[], projectId?: string): Promise<MemoryRecord[]>
 
   countByProject(projectId: string): Promise<number>
 

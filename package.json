@@ -1,6 +1,6 @@
 {
   "name": "opencode-persistent-memory",
-  "version": "1.0.11",
+  "version": "1.1.0",
   "description": "OpenCode 跨会话记忆插件，支持本地持久化、记忆审批和关键词检索",
   "type": "module",
   "main": "dist/index.js",

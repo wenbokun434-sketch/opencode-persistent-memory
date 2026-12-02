@@ -5,6 +5,7 @@
  * 提取用户偏好、架构决策、错误解决方案等结构化记忆。
  */
 import { sandboxFetch } from "../security/sandbox-fetch.js"
+import { MEMORY_ENTITY_TYPES } from "./schema.js"
 import type { ExtractionInput, ExtractionOutput } from "./schema.js"
 
 const EXTRACTION_SYSTEM_PROMPT = `你是一个代码偏好提取引擎。你的任务是分析对话内容，提取开发者的编程习惯、架构偏好、错误修复方案和技术决策。
@@ -100,15 +101,6 @@ function extractJsonArray(text: string): string {
   return cleaned.slice(startIdx, endIdx + 1)
 }
 
-const VALID_ENTITY_TYPES = [
-  "preference",
-  "architecture",
-  "error_solution",
-  "convention",
-  "decision",
-  "fact",
-] as const
-
 type ExtractedMemory = ExtractionOutput["memories"][number]
 
 function parseMemory(entry: unknown): ExtractedMemory[] {
@@ -123,7 +115,7 @@ function parseMemory(entry: unknown): ExtractedMemory[] {
     entity: entity.trim(),
     relation: relation.trim(),
     value: value.trim(),
-    entityType: VALID_ENTITY_TYPES.find((type) => type === entityType) ?? "preference",
+    entityType: MEMORY_ENTITY_TYPES.find((type) => type === entityType) ?? "preference",
     scope: scope === "session" || scope === "global" ? scope : "project",
     confidence: typeof confidence === "number" && Number.isFinite(confidence)
       ? Math.min(1, Math.max(0, confidence))

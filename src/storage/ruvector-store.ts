@@ -76,6 +76,7 @@ function memoryRecordToMetadata(record: MemoryRecord): Record<string, unknown> {
     confidence: record.confidence,
     source: record.source,
     timestamp: record.timestamp,
+    ...(record.pendingSince === undefined ? {} : { pendingSince: record.pendingSince }),
     lastAccessed: record.lastAccessed,
   }
 }
@@ -97,6 +98,7 @@ function metadataToMemoryRecord(
     confidence: (metadata.confidence as number) ?? 0.5,
     source: (metadata.source as string) ?? "",
     timestamp: (metadata.timestamp as number) ?? Date.now(),
+    pendingSince: typeof metadata.pendingSince === "number" ? metadata.pendingSince : undefined,
     lastAccessed: (metadata.lastAccessed as number) ?? Date.now(),
   }
 }
@@ -219,22 +221,23 @@ export class RuvectorStore implements IMemoryStore {
     await this.update(id, { status: "INVALID" })
   }
 
-  async listByStatus(status: string, projectId?: string): Promise<MemoryRecord[]> {
+  async listByStatus(status: string | readonly string[], projectId?: string): Promise<MemoryRecord[]> {
     if (!this.db) throw new Error("存储未初始化")
 
     const count = await this.db.len()
-    const k = Math.max(count, 100)
+    if (count === 0) return []
+    const statuses = typeof status === "string" ? [status] : status
     const dummyVector = new Float32Array(VECTOR_DIMENSIONS)
 
     const rawResults = await this.db.search({
       vector: dummyVector,
-      k,
+      k: count,
     })
 
     const results: MemoryRecord[] = []
     for (const r of rawResults) {
       const meta = r.metadata ?? {}
-      if (meta.status !== status) continue
+      if (typeof meta.status !== "string" || !statuses.includes(meta.status)) continue
       if (projectId) {
         const scope = (meta.scope as string) ?? "project"
         const recordProjectId = (meta.projectId as string) ?? "default"

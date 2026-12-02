@@ -3,15 +3,18 @@
  */
 export type MemoryScope = "session" | "project" | "global"
 
-export type MemoryStatus = "PENDING" | "ACTIVE" | "INVALID"
+export const MEMORY_STATUSES = ["PENDING", "ACTIVE", "INVALID"] as const
+export type MemoryStatus = (typeof MEMORY_STATUSES)[number]
 
-export type MemoryEntityType =
-  | "preference"
-  | "architecture"
-  | "error_solution"
-  | "convention"
-  | "decision"
-  | "fact"
+export const MEMORY_ENTITY_TYPES = [
+  "preference",
+  "architecture",
+  "error_solution",
+  "convention",
+  "decision",
+  "fact",
+] as const
+export type MemoryEntityType = (typeof MEMORY_ENTITY_TYPES)[number]
 
 export interface MemoryRecord {
   id: string
@@ -25,6 +28,7 @@ export interface MemoryRecord {
   confidence: number
   source: string
   timestamp: number
+  pendingSince?: number
   lastAccessed: number
   vector?: number[]
 }

@@ -6,11 +6,16 @@ import { RuvectorStore } from "./storage/ruvector-store.js"
 import { VectorvaultStore } from "./storage/vectorvault-store.js"
 import { isExpired, MemoryConsolidator } from "./memory/consolidator.js"
 import { extractMemories } from "./memory/extractor.js"
+import { MEMORY_ENTITY_TYPES } from "./memory/schema.js"
 import { buildMemoryContextBlock, hashProjectPath } from "./hooks/session-hooks.js"
 import {
+  MEMORY_LIST_STATUSES,
+  createMemoryAddTool,
   createMemoryDigestTool,
   createMemoryApproveTool,
   createMemoryForgetTool,
+  createMemoryListTool,
+  createMemoryRestoreTool,
   createMemorySearchTool,
 } from "./tools/memory-tools.js"
 
@@ -29,13 +34,38 @@ const PersistentMemoryPlugin: Plugin = async ({ directory }): Promise<Hooks> => 
   const providerId = process.env.OPENCODE_MEMORY_PROVIDER || DEFAULT_PROVIDER
   const context = { directory }
   const projectId = hashProjectPath(directory)
+  const add = createMemoryAddTool(consolidator)
   const digest = createMemoryDigestTool(store)
   const approve = createMemoryApproveTool(store)
   const forget = createMemoryForgetTool(store)
+  const list = createMemoryListTool(store)
+  const restore = createMemoryRestoreTool(store)
   const search = createMemorySearchTool(store)
 
   return {
     tool: {
+      memory_add: tool({
+        description: add.description,
+        args: {
+          entity: tool.schema.string().trim().min(1).max(120).describe("偏好、规范或决策的主题"),
+          relation: tool.schema.string().trim().min(1).max(120).describe("主题和内容的关系，例如 使用"),
+          value: tool.schema.string().trim().min(1).max(800).describe("用户明确要求保留的内容"),
+          entityType: tool.schema.enum(MEMORY_ENTITY_TYPES).optional(),
+          scope: tool.schema.enum(["project", "global"]).optional().describe("默认 project，用户要求跨项目使用时选 global"),
+        },
+        execute: (args) => add.execute(args, context),
+      }),
+      memory_list: tool({
+        description: list.description,
+        args: {
+          status: tool.schema.enum(MEMORY_LIST_STATUSES).optional(),
+          scope: tool.schema.enum(["project", "global", "session"]).optional(),
+          query: tool.schema.string().max(800).optional(),
+          limit: tool.schema.number().int().min(1).max(50).optional(),
+          offset: tool.schema.number().int().min(0).optional().describe("跳过的记录数，从 0 开始"),
+        },
+        execute: (args) => consolidator.runExclusive(() => list.execute(args, context)),
+      }),
       memory_digest: tool({
         description: digest.description,
         args: { limit: tool.schema.number().int().min(1).optional() },
@@ -50,6 +80,11 @@ const PersistentMemoryPlugin: Plugin = async ({ directory }): Promise<Hooks> => 
         description: forget.description,
         args: { id: tool.schema.string().trim().min(1) },
         execute: (args) => consolidator.runExclusive(() => forget.execute(args, context)),
+      }),
+      memory_restore: tool({
+        description: restore.description,
+        args: { id: tool.schema.string().trim().min(1) },
+        execute: (args) => consolidator.runExclusive(() => restore.execute(args, context)),
       }),
       memory_search: tool({
         description: search.description,

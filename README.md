@@ -199,11 +199,18 @@ opencode --print-logs
 
 | 你说的话 | 触发的工具 | 效果 |
 |---------|----------|------|
+| "记住这个项目统一用 pnpm" | `memory_add` | 手动新增一条待审批记忆，默认仅在当前项目使用 |
 | "看看你都记住了什么" | `memory_digest` | 展示 PENDING 记忆表格 |
 | "审批并保存全部记忆" | `memory_approve` | PENDING → ACTIVE |
 | "审批记忆 abcdef12" | `memory_approve` | 审批指定的某一条 |
 | "删除记忆 abcdef12" | `memory_forget` | 标记为 INVALID |
+| "列出当前项目里已遗忘的记忆" | `memory_list` | 按状态、作用域和关键词筛选，并显示完整 ID |
+| "恢复记忆 abcdef12" | `memory_restore` | 将已遗忘或过期的记录送回待审批列表 |
 | "搜索关于 React 的记忆" | `memory_search` | 按关键词查找当前项目和全局已激活记忆 |
+
+手动添加和恢复无需请求记忆提取模型。手动添加时，只有明确要求跨项目使用才应选全局作用域。恢复保留原始内容、ID 和创建日期，并重新开始 90 天待审批期限。
+
+`memory_list` 默认列出已激活记忆，每页 10 条。可将状态切换为 `PENDING`、`INVALID` 或 `ALL`，也可指定 `scope`、`query`、`limit` 和 `offset`。过期的记录归入 `INVALID`，恢复并审批后才会重新参与搜索和模型请求。
 
 ### 自动化功能
 

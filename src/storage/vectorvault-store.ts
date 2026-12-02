@@ -98,11 +98,12 @@ export class VectorvaultStore implements IMemoryStore {
     await this.update(id, { status: "INVALID" })
   }
 
-  async listByStatus(status: string, projectId?: string): Promise<MemoryRecord[]> {
+  async listByStatus(status: string | readonly string[], projectId?: string): Promise<MemoryRecord[]> {
     this.ensureInit()
+    const statuses = typeof status === "string" ? [status] : status
     const results: MemoryRecord[] = []
     for (const { record } of this.records.values()) {
-      if (record.status !== status) continue
+      if (!statuses.includes(record.status)) continue
       if (projectId && record.projectId !== projectId && record.scope !== "global") continue
       results.push(record)
     }
